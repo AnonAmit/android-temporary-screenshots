@@ -32,3 +32,7 @@ Verified from official documentation (<https://source.android.com/docs/setup/con
 2. If duplicate found: star + comment with RFC link and any new technical detail. Stop; do not file.
 3. If none: file feature request under Framework (192705) using the prepared draft, linking this repository.
 4. Record the issue URL in this file and the README; update status honestly (filed ≠ accepted).
+
+## Filing outcome (25 December 2026)
+
+A logged-in duplicate search (open and closed issues) for temporary / expiring / auto-delete / ephemeral screenshot terms found no equivalent request; the closest hit, issue 339818330, covered only delete-after-sharing and is closed as obsolete. The feature request was therefore filed under Android Public Tracker > Framework as [issue 600392166](https://issuetracker.google.com/issues/600392166), status New at filing. The filing form offered no feature-request type, so the issue metadata type shows Bug; the title states it is a feature request. Filed is not accepted, reviewed, or endorsed.
