@@ -55,7 +55,7 @@ Desktop/mobile OSes solve the adjacent problem with **clipboard-first / don't-sa
 - **macOS:** floating thumbnail before saving; Control-click for Save to Clipboard/Delete; Control + Shift-Cmd-3/4 copies without a file; save location can be set to Clipboard. <https://support.apple.com/en-am/102646>
 - **GNOME:** saves to `~/Pictures/Screenshots` and copies to clipboard every time. **KDE Spectacle:** copy-or-save after capture, optional auto-copy.
 
-This is a genuine design alternative and is analyzed in [alternatives](../docs/alternatives.md); it complements rather than replaces timed storage.
+This is a genuine design alternative and is analyzed in the [RFC](../proposals/temporary-screenshot-storage.md#alternatives-considered); it complements rather than replaces timed storage.
 
 ## Related AOSP development
 
