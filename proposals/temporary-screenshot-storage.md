@@ -7,7 +7,7 @@
 
 ## Abstract
 
-Android screenshots are always permanent files. This proposal adds a second, opt-in storage mode: **temporary screenshots** that carry an expiration time chosen at capture (1 hour, 24 hours, 7 days, or 30 days), live in a dedicated collection, and are moved to trash automatically when they expire. Permanent screenshots keep today's behavior exactly, and permanent remains the default, so nothing changes for users who never touch the setting. The design reuses existing platform machinery — MediaStore's `DATE_EXPIRES` column, the `IS_TRASHED` state, and MediaProvider idle maintenance — rather than adding a new service, database, or background process. The concept itself is not new: third-party apps already implement timed screenshot deletion, but only by holding overlay, storage, and battery-exemption permissions and fighting OEM background limits. The argument of this RFC is that screenshot lifetime is a platform concern and should be supported natively.
+Android screenshots are always permanent files. This proposal adds a second, opt-in storage mode: **temporary screenshots** that carry an expiration time chosen at capture (1 hour, 24 hours, 7 days, or 30 days), live in a dedicated collection, and are moved to trash automatically when they expire. Permanent screenshots keep today's behavior exactly, and permanent remains the default, so nothing changes for users who never touch the setting. The design aims to reuse existing platform machinery — MediaStore's `DATE_EXPIRES` column, the `IS_TRASHED` state, and MediaProvider idle maintenance — rather than adding a new service, database, or background process. That reuse is **promising but unproven**: today's maintenance only deletes or extends expired pending/trashed items, so a published temporary item needs a new provider state and a new transition to trash, neither of which exists or has been validated yet (see [Lifecycle validation](#lifecycle-validation)). Scope spans SystemUI, MediaProvider, and Settings, with gallery support optional. Temporary also does not mean "disappears everywhere": copies already backed up or synced to cloud services are unaffected. The concept itself is not new: third-party apps already implement timed screenshot deletion, but only by holding overlay, storage, and battery-exemption permissions and fighting OEM background limits. The argument of this RFC is that screenshot lifetime is a platform concern and should be supported natively.
 
 ## Motivation
 
@@ -30,7 +30,7 @@ Existing workarounds do not close the gap:
 | LineageOS delete chip | Manual, immediate; no lifetime concept |
 | Clipboard-only capture (desktop model) | Not available natively on Android; loses discoverability, editing, and re-sharing |
 
-Demand is demonstrated, not hypothetical: multiple maintained apps exist solely for timed screenshot deletion, OEMs ship partial versions, and tech press coverage of those apps explicitly notes the feature is still missing natively. See [existing implementations](../research/existing-implementations.md) for the full comparison.
+Demand is demonstrated: maintained apps exist solely for timed screenshot deletion and OEMs ship partial versions. See [existing implementations](../research/existing-implementations.md).
 
 ## Goals
 
@@ -59,7 +59,7 @@ Demand is demonstrated, not hypothetical: multiple maintained apps exist solely 
 | Location | `Pictures/Screenshots` (unchanged) | `Pictures/Temporary Screenshots` |
 | Lifetime | Until manually deleted | Until chosen expiry, then moved to trash |
 | Gallery visibility | Normal | Normal, in its own album, with expiry shown |
-| Backup/sync | As today | Separate folder, so folder-level backup can exclude it |
+| Backup/sync | As today | Separate folder makes folder-level backup exclusion *possible, not guaranteed*; cloud copies already synced survive local expiry |
 | Conversion | Can be made temporary | Can be made permanent (clears expiry, moves folder) |
 
 ### Capture experience
@@ -99,7 +99,7 @@ The last row opens the temporary album in the gallery for bulk review, conversio
 ### Expiration
 
 - Expiry time is stored as an absolute epoch timestamp (`DATE_EXPIRES`) in MediaProvider's database, so it persists across reboot with no re-registration.
-- When expiry passes, MediaProvider idle maintenance — the same mechanism that already purges expired pending and trashed items — moves the item to trash (`IS_TRASHED = 1`) with a trash expiry, after which existing purge deletes the file.
+- When expiry passes, MediaProvider idle maintenance would move the item to trash (`IS_TRASHED = 1`) with a trash expiry, after which existing purge deletes the file. This transition does not exist today: current maintenance (`deleteOrExtendExpiredItems`) selects every row with a past `DATE_EXPIRES` on a mounted volume — with no pending/trashed filter — and deletes it, or extends it if it expired more than a week ago. A published temporary item must therefore be branched to trash *instead of* that handling; see [Lifecycle validation](#lifecycle-validation).
 - Timing is **approximate by design**: deletion happens at or after expiry, typically at the next idle period, matching how trashed-item purge already behaves. This is also why sub-hour durations are not offered: idle-maintenance granularity would make a 5-minute promise misleading, and a 1-minute timer is a foot-gun.
 
 ### Conversion and manual management
@@ -136,7 +136,7 @@ A temporary screenshot is an ordinary `MediaStore.Images` row:
 
 **The temporary flag decision** is the central open design choice. Option A derives state from existing columns (temporary ≡ `DATE_EXPIRES != null AND IS_PENDING = 0 AND IS_TRASHED = 0`): no schema change, but the state machine is implicit and collides with any future published-item use of `DATE_EXPIRES`. Option B adds an explicit internal, non-public column (working name `is_temporary`): clear state, no collision, room for future policy, at the cost of a MediaProvider schema migration. This RFC recommends **Option B**, with A as the fallback if MediaProvider owners prefer zero schema change. Either way, the public read semantics of `DATE_EXPIRES` stay unchanged so galleries can display expiry with no new API, and the flag itself stays internal unless API review decides otherwise.
 
-**Who may set expiry** must be enforced in MediaProvider, not trusted from callers: only the item's owner package or a privileged system component may set/clear temporary state on a published item; expiry in the past is clamped/rejected (no instant-delete backdoor bypassing trash consent flows); duration bounds (1 hour to 30 days) are enforced provider-side.
+Today no caller can set expiry on publish at all: `FileUtils.computeDateExpires` strips caller-supplied `DATE_EXPIRES` and derives it only from `IS_PENDING`/`IS_TRASHED` toggles (unpending forces null), and `computeValuesFromData` clears expiry for any file whose name lacks the `.pending-`/`.trashed-` prefix, so a rescan would erase temporary state. Both must learn the temporary state provider-side. **Who may set expiry** must likewise be enforced in MediaProvider, not trusted from callers: only the item's owner package or a privileged system component may set/clear temporary state on a published item; expiry in the past is clamped/rejected (no instant-delete backdoor bypassing trash consent flows); duration bounds (1 hour to 30 days) are enforced provider-side.
 
 ### Lifecycle
 
@@ -158,7 +158,7 @@ Conversion uses existing mechanisms: updating `RELATIVE_PATH` moves the file, an
 
 ### Cleanup, clocks, and failure handling
 
-- **No new scheduler.** Idle maintenance already deletes expired pending/trashed items; this adds one transition (expired temporary → trash) to that pass. `WorkManager` is an app-level Jetpack library, alarms do not survive reboot without re-registration, and a SystemUI job would duplicate what maintenance already does; they fit only the Phase 0 prototype.
+- **No new scheduler, if validation holds.** Idle maintenance already deletes/extends expired pending/trashed items; this adds one transition (expired temporary → trash) to that pass, plus the provider state to identify those rows safely. `WorkManager` is an app-level Jetpack library, alarms do not survive reboot without re-registration, and a SystemUI job would duplicate what maintenance already does; they fit only the Phase 0 prototype.
 - **Reboot:** expiry is a persisted epoch timestamp; nothing to re-register. First idle maintenance after boot handles anything that expired while off, subject to the long-offline safeguard.
 - **Timezone changes have no effect** on expiry (epoch based), only on displayed times. Manual clock changes do affect wall-clock expiry: mirroring existing trash behavior, an item found expired by a large margin (idle maintenance already extends trashed items expired more than roughly a week, guarding against long-offline/clock-jump mass deletion) transitions to trash with full grace rather than purging, so a clock jump can never cause instant irreversible loss. Clock set backward merely delays expiry. `elapsedRealtime` anchoring was rejected for the stored deadline: it resets at reboot and cannot represent a multi-day deadline.
 
@@ -173,11 +173,29 @@ Conversion uses existing mechanisms: updating `RELATIVE_PATH` moves the file, an
 | Edited copy | New item owned by the editor, permanent. Documented limitation. |
 | Shared copy | Recipient's copy is outside device control; sharing does not change local expiry. |
 
+### Lifecycle validation
+
+The expiration lifecycle is the riskiest part of this proposal and is **not yet proven**. What exists today, verified in source (detail in [code analysis](../research/aosp-code-analysis.md#mediaprovider-maintenance-what-exists-vs-what-must-be-added)): `IdleService` runs `MediaProvider.onIdleMaintenance` as a periodic charging+idle job; `deleteOrExtendExpiredItems` deletes rows expired within the last week and extends older ones by renaming the file to embed a new expiry; trashing renames to `.trashed-<epoch>-<name>` with a 30-day expiry. What must be added: a published-temporary state that survives publish and rescan, and a maintenance branch that trashes expired temporary items instead of deleting/extending them.
+
+Proposed transition, to be validated rather than assumed: in the same maintenance pass, select `is_temporary = 1 AND IS_PENDING = 0 AND IS_TRASHED = 0 AND DATE_EXPIRES < now` on mounted volumes; for each row, re-check state inside the transaction, then perform the existing trash update (rename + `IS_TRASHED = 1` + trash `DATE_EXPIRES`, clear temporary flag) so failure leaves the item temporary and retryable next pass. Items expired by more than the safeguard window must not be silently renamed/extended like trashed items; they should enter trash with full grace (policy decision for owners).
+
+| Case | Required behaviour | Evidence needed |
+| --- | --- | --- |
+| Capture temporary, expire | Trash at/after expiry, recoverable in grace, then purge | Device test with `runIdleMaintenance` |
+| Convert to permanent before expiry | Survives maintenance indefinitely | Integration test |
+| Trash recovery (untrash) | Returns as permanent, expiry cleared, no re-trash loop | Device test |
+| Reboot / device off past expiry | First idle pass trashes with grace; no instant purge | Device test |
+| Clock jump forward/backward | Forward: trash with grace, never direct delete. Backward: delayed expiry only | Unit + device test |
+| Storage unavailable / unmounted / full | Item stays temporary, retried next pass, never lost | Fault-injection test |
+| Moved/renamed/edited by another app | Expiry follows the row; rescan preserves state; edited copy is permanent | Device test |
+| Concurrent convert/delete during maintenance | Exactly one outcome wins; no double-trash, no lost file | Concurrency test |
+| Decoy published row with past `DATE_EXPIRES`, no flag | Never touched by the temporary branch | Unit test |
+
 ### Component responsibilities
 
 - **SystemUI** reads the default mode/duration at capture, passes mode to `ImageExporter` (temporary publish keeps `DATE_EXPIRES` and sets the flag instead of clearing expiry), and adds the mode chip to the preview actions; a chip tap updates the saved item as its owner. SystemUI owns no persistent state: the MediaStore row is the record.
-- **MediaProvider** is the source of truth for temporary state, enforces owner/system-only expiry changes, and performs expiry transitions in idle maintenance with the existing safeguards. This is the one substantive platform change.
-- **Settings** writes per-user keys — proposed `Settings.Secure` `screenshot_storage_mode` (0 = permanent default, 1 = temporary) and `screenshot_temporary_duration_seconds` (3600 / 86400 / 604800 / 2592000, default 86400) — and shows the temporary count. No public `Settings` constant is required initially.
+- **MediaProvider** is the source of truth for temporary state, enforces owner/system-only expiry changes, preserves the state across publish/rescan, and performs the new expiry-to-trash transition in idle maintenance. This is the substantive, unvalidated platform change.
+- **Settings** (app + provider keys, a real part of the scope, not an afterthought) writes per-user keys — proposed `Settings.Secure` `screenshot_storage_mode` (0 = permanent default, 1 = temporary) and `screenshot_temporary_duration_seconds` (3600 / 86400 / 604800 / 2592000, default 86400) — and shows the temporary count. No public `Settings` constant is required initially.
 - **Gallery apps** need no changes; expiry badges and "Keep permanently" (via existing write-request consent or system-gallery privilege) are optional enhancements.
 
 Rejected splits: a SystemUI-private database duplicates MediaProvider state and is invisible to galleries; a new system service is a whole lifecycle to run one periodic query maintenance already runs; app-level is the permission-heavy status quo. MediaProvider already owns media lifetime (pending TTL, trash purge); screenshot expiry is the same kind of lifetime and belongs in the same place, with SystemUI only expressing user intent at capture.
@@ -216,7 +234,7 @@ Permission rules: only the item's owner or a privileged system component may cha
 
 Negligible by construction. Capture adds one settings read; temporary publish sets expiry and flag instead of clearing expiry; a chip tap is one MediaStore update plus a same-volume file move; the Settings count is one aggregate query when the screen opens. Cleanup adds no alarms, timers, periodic jobs, or foreground service — the device is never woken to delete a screenshot, which is also why timing is approximate: a conscious trade of precision for zero battery cost, acceptable for hour-to-month durations. Contrast app-level implementations, which need foreground services, exact alarms, battery exemptions, or periodic `WorkManager` work (15-minute minimum, inexact under Doze) to approximate what idle maintenance does for free.
 
-The maintenance query is bounded by `is_temporary = 1 AND DATE_EXPIRES < now`, so cost scales with expired items, not total media. Even pathological collections (tens of thousands expiring at once after a month powered off) are a batch row transition to trash, with file deletion following the existing bulk purge path; the long-offline safeguard also bounds worst-case work after clock jumps. Storage overhead is one internal column per row reusing the existing `DATE_EXPIRES` column, no duplicate copies, and net storage effect is negative — which is the point. No measurable capture-path regression is expected.
+The maintenance query is bounded by `is_temporary = 1 AND DATE_EXPIRES < now`, so cost scales with expired items, not total media; storage overhead is one internal column per row, and net storage effect is negative.
 
 ## Compatibility
 
@@ -230,7 +248,7 @@ The maintenance query is bounded by `is_temporary = 1 AND DATE_EXPIRES < now`, s
 
 - **MediaProvider unit tests:** flag + `DATE_EXPIRES` set/clear by owner vs non-owner (must fail), duration bounds and past-expiry rejection, idle-maintenance transition temporary → trash → purge, clock-jump and long-offline safeguards, reboot persistence.
 - **SystemUI tests:** mode chip state for both defaults, duration picker, conversion updates, preview dismissal leaves mode unchanged, TalkBack announcements.
-- **Integration:** capture in each mode; verify folder, `DATE_EXPIRES`, gallery visibility; run idle maintenance (`MediaStore.runIdleMaintenance`) past expiry and verify trash transition; convert before expiry and verify survival.
+- **Integration:** capture in each mode; verify folder, `DATE_EXPIRES`, gallery visibility; run idle maintenance (`MediaStore.runIdleMaintenance`) past expiry and verify trash transition; convert before expiry and verify survival. The [lifecycle validation](#lifecycle-validation) table is the minimum test set; the design should not be called validated until it passes on a device build.
 - **Edge cases:** timezone change (no effect — epoch based), manual clock forward/backward, device off past expiry, storage full during move, item deleted/moved/edited/shared before expiry, user switch, feature disabled with pending temporary items.
 - CTS only if public API semantics change; otherwise platform tests.
 
@@ -238,7 +256,7 @@ The maintenance query is bounded by `is_temporary = 1 AND DATE_EXPIRES < now`, s
 
 Phased, each phase independently useful:
 
-1. **Phase 0 — validation prototype (no platform change):** a SystemUI-fork or app-level prototype tracking temporary URIs privately with `JobScheduler` cleanup, purely to validate UX (chip wording, durations, conversion). Explicitly *not* the proposed shipping architecture.
+1. **Phase 0 — lifecycle validation first:** a small MediaProvider proof of the published-temporary → trash transition (state preservation across publish/rescan, maintenance branch, failure cases in the table above) with unit/device tests, before any UX prototype. A SystemUI-fork or app-level UX prototype may follow to validate chip wording and durations; neither is the proposed shipping architecture.
 2. **Phase 1 — platform core:** MediaProvider temporary flag + `DATE_EXPIRES` extension + idle-maintenance transition; SystemUI mode plumbing and preview chip; Settings UI. Behind a feature flag, default permanent.
 3. **Phase 2 — polish:** gallery expiry badges, Settings count/manage entry, accessibility pass, platform tests.
 
