@@ -2,7 +2,13 @@
 
 > **These are conceptual design mockups, not screenshots of Android.** The feature described in this repository does not exist in Android today. Mockups illustrate the proposed interaction from [docs/user-experience.md](../../docs/user-experience.md) and must not be presented as existing functionality.
 
-## Planned mockups
+## Mockups
+
+<p>
+  <img src="01-capture-preview.png" alt="Conceptual mockup: screenshot preview with Temporary, Keep, Share, and Edit actions" width="240">
+  <img src="02-settings.png" alt="Conceptual mockup: Screenshots settings with permanent and temporary modes" width="240">
+  <img src="03-temporary-collection.png" alt="Conceptual mockup: Temporary screenshots collection with expiry labels" width="240">
+</p>
 
 ### 01-capture-preview.png — Screenshot preview with mode chip
 
