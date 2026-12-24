@@ -1,6 +1,6 @@
 # Conceptual Mockups
 
-> **These are conceptual design mockups, not screenshots of Android.** The feature described in this repository does not exist in Android today. Mockups illustrate the proposed interaction from [docs/user-experience.md](../../docs/user-experience.md) and must not be presented as existing functionality.
+> **These are conceptual design mockups, not screenshots of Android.** The feature described in this repository does not exist in Android today. Mockups illustrate the proposed interaction from the [RFC](../../proposals/temporary-screenshot-storage.md#capture-experience) and must not be presented as existing functionality.
 
 ## Mockups
 
@@ -12,7 +12,7 @@
 
 ### 01-capture-preview.png — Screenshot preview with mode chip
 
-The existing screenshot preview (shelf) after capture: thumbnail with Edit and Share actions, plus the proposed mode chip. Two states should be shown or described: default-permanent with a "Temporary" chip, and default-temporary with a "Temporary · 24h" chip. Tapping the chip opens the duration picker (1 hour / 24 hours / 7 days / 30 days) or "Keep permanently."
+The existing screenshot preview (shelf) after capture: thumbnail with Edit and Share actions, plus the proposed mode chip. Two states matter: default-permanent with a "Temporary" chip, and default-temporary with a "Temporary · 24h" chip. Tapping the chip opens the duration picker (1 hour / 24 hours / 7 days / 30 days) or "Keep permanently."
 
 ### 02-settings.png — Screenshot storage settings
 
@@ -22,10 +22,10 @@ Proposed Settings screen (Settings → System → Screenshots): "Screenshot stor
 
 The dedicated Temporary Screenshots album in a gallery app: grid of temporary screenshots, each badged with time remaining (e.g. "Expires in 3h", "Expires tomorrow"), with a "Keep permanently" action available per item.
 
-## Design notes for whoever renders these
+## Design notes
 
 - Material 3 styling, consistent with current Android SystemUI/Settings.
 - Mode chip: clock icon **plus text label** (never icon-only), at preview-action size.
 - Expiry badges: text, not color alone (accessibility).
 - Copy must say "deleted after 24 hours," never an exact time or secure-erasure claim.
-- No real personal screenshots, names, or account data in mockup content; use generic placeholder imagery.
+- No real personal screenshots, names, or account data in mockup content; generic imagery only.
