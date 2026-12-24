@@ -1,6 +1,23 @@
 # AOSP Code Analysis: How Screenshots Work Today
 
-Research conducted December 2026 against AOSP source on android.googlesource.com and official documentation. Where a file was verified on the `main` branch, that is stated; where only a commit-pinned version could be opened, the commit is cited and current-`main` identity is marked unverified rather than assumed. Since 2025, public AOSP development branches lag Google's internal branch, so any implementation work must re-verify against `android-latest-release`.
+Research conducted December 2026 against AOSP source on android.googlesource.com and official documentation. Since 2025, public AOSP branches lag Google's internal branch; main-vs-release differences are **unknown / not yet checked**, and everything below must be re-verified on `android-latest-release` before any patch.
+
+## Source-verification record
+
+| Repository | Ref | Commit | Files / methods | Corroboration |
+| --- | --- | --- | --- | --- |
+| platform/frameworks/base | main | not recorded | `ImageExporter.java`; `core/java/android/provider/Settings.java` | — |
+| platform/frameworks/base | pinned | `04d5af78c3d1` | `TakeScreenshotExecutor.kt` | — |
+| platform/frameworks/base | pinned | `0322e156a743` | `ScreenshotController.java` | — |
+| platform/frameworks/base | pinned | `8a6b5edaf6ac47582e153a787db45e5d9f2ddd34` | `ImageCaptureImpl.kt` | — |
+| platform/frameworks/base | pinned | `81a9ac4ded23` | `ScreenshotShelfViewProxy.kt` | — |
+| platform/frameworks/base | pinned | `c5aac9cc462a` | `ScreenshotActionsProvider.kt` | — |
+| platform/frameworks/base | pinned | `cf605f0e8bed` | `ActionIntentCreator.kt` | — |
+| platform/packages/providers/MediaProvider | main | not recorded | `IdleService.java` (`onIdleMaintenance` entry) | `IdleServiceTest` (below) |
+| platform/packages/providers/MediaProvider | pinned | `4e1de7fb0aac4f4437982ed2d54690f7a306f7ac` | `tests/.../IdleServiceTest.java` (`testExtendTrashedItemExpiresOverOneWeek`, `testDeleteExpiredTrashedItem`) | — |
+| MediaProvider (mirror) | pinned mirror | not recorded | `MediaProvider.onIdleMaintenance` → `deleteOrExtendExpiredItems`, `extendExpiredItem`; `FileUtils.computeDateExpires` / `computeDataFromValues` / `computeValuesFromData` | Entry point + behaviour corroborated by `IdleService` (main) and `IdleServiceTest` (pinned); body itself not read on main |
+
+Pinned files are not confirmed identical to current `main`; short SHAs are as cited in the source links below.
 
 ## Where screenshots live
 
@@ -39,7 +56,7 @@ Notes and caveats:
 - Writes the bitmap, writes EXIF (image unique ID, software tag, dimensions, timestamp with timezone offset), then **publishes**: `IS_PENDING = 0`, **`DATE_EXPIRES = null`**.
 - On export failure after URI creation, deletes the URI.
 
-Key conclusion: the only expiration in today's screenshot flow is the 24-hour pending-entry TTL, cleared on publish. **A published screenshot never expires.** The proposed feature is, mechanically, "on publish, keep a user-chosen `DATE_EXPIRES` and mark the item temporary" plus MediaProvider support for that state.
+Key conclusion: the only expiration in today's screenshot flow is the 24-hour pending-entry TTL, cleared on publish. **A published screenshot never expires**, and current AOSP does not support published-item expiry: `computeDateExpires` strips caller expiry (below), so SystemUI cannot simply keep `DATE_EXPIRES` on publish — a MediaProvider change is required.
 
 ## MediaStore / MediaProvider machinery
 
