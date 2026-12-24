@@ -61,13 +61,43 @@ Verified from official documentation:
 
 ## Scheduling and clocks (for cleanup design)
 
-- `JobScheduler` persisted jobs survive reboot; `WorkManager` is an app-level Jetpack library (15-minute minimum periodic interval, inexact under Doze) — appropriate for apps, not the platform mechanism. <https://developer.android.com/develop/background-work/background-tasks/persistent>
-- `AlarmManager` alarms are cleared on reboot and need re-registration.
-- `System.currentTimeMillis()` (wall clock) can jump; `elapsedRealtime()` is monotonic but resets at reboot, so it cannot store a multi-day deadline. Epoch `DATE_EXPIRES` + trash grace + idle-maintenance safeguards is the robust combination. <https://developer.android.com/reference/android/os/SystemClock>
+- `WorkManager` is app-level (15-minute minimum, inexact under Doze) and `AlarmManager` alarms clear on reboot; neither fits a platform lifecycle. Wall-clock epoch expiry can jump with clock changes; `elapsedRealtime()` resets at reboot and cannot store a multi-day deadline — hence epoch `DATE_EXPIRES` + trash grace + maintenance safeguards. <https://developer.android.com/reference/android/os/SystemClock>
+
+## MediaProvider maintenance: what exists vs what must be added
+
+Verified December 2026. `IdleService` on `main` is a `JobService` scheduled periodically (24 h, requires charging + device idle) that calls `MediaProvider.onIdleMaintenance(signal)`; stopping cancels the signal. <https://android.googlesource.com/platform/packages/providers/MediaProvider/+/refs/heads/main/src/com/android/providers/media/IdleService.java> The maintenance body (`MediaProvider.onIdleMaintenance` → `deleteOrExtendExpiredItems`, read at a pinned mirror commit and corroborated by `IdleServiceTest` at the commit cited above; re-verify on `android-latest-release` before patching) behaves as follows:
+
+- **Selection has no state filter.** `deleteOrExtendExpiredItems` queries `files` for `DATE_EXPIRES < now AND volume_name IN (external volumes)` inside `runWithTransaction`. It does **not** check `IS_PENDING` or `IS_TRASHED`. Any published row carrying a past `DATE_EXPIRES` would be treated as expired today.
+- **Expired within the last week → deleted** via the provider's own `delete(Files.getContentUri(volume, id), …)`. **Expired more than a week ago → extended**: `extendExpiredItem` renames the file to embed the new expiry (`.trashed-<epoch>-<name>` / `.pending-…` pattern) and updates `DATA` + `DATE_EXPIRES` (`updateDatabaseForExpiredItem`, `renameInLowerFsAndInvalidateFuseDentry`), extending by `DEFAULT_DURATION_EXTENDED` (7 days). This is the long-offline/clock-jump safeguard; `IdleServiceTest.testExtendTrashedItemExpiresOverOneWeek` and `testDeleteExpiredTrashedItem` cover both branches.
+- **Expiry is filename-encoded for pending/trashed items.** `FileUtils.computeDataFromValues` builds `.pending-<epoch>-<name>` / `.trashed-<epoch>-<name>`; `computeValuesFromData` parses that pattern back into `IS_PENDING`/`IS_TRASHED`/`DATE_EXPIRES`, and for any non-matching filename sets both flags 0 and `DATE_EXPIRES = null`. A rescan of a published temporary file with a normal name would therefore clear its expiry unless this logic learns the temporary state.
+- **Apps cannot set `DATE_EXPIRES`.** `FileUtils.computeDateExpires` strips any caller-supplied value and derives it only from `IS_PENDING`/`IS_TRASHED` toggles (pending → now + 7 days, trashed → now + 30 days, clearing either → null). SystemUI publishing with `IS_PENDING = 0` gets `DATE_EXPIRES = null` by construction; keeping a user-chosen expiry requires changing this derivation, not just `ImageExporter`.
+- **Trashing is a rename + row update, not a flag flip alone.** Setting `IS_TRASHED` (the only column `createTrashRequest` may mutate) flows through the update path into the `.trashed-<epoch>-` filename and a fresh 30-day `DATE_EXPIRES`. The extension path shows the ordering risk explicitly: database update first, then `Os.rename`; a rename failure after a successful row update leaves row and file disagreeing until a later pass, and same-name collisions raise `SQLiteConstraintException` with a retry at an adjusted timestamp.
+- **Unmounted volumes are skipped** by the volume filter; their expired items wait until the volume returns or is forgotten as stale.
+
+| Behaviour | Exists today | Proposed extension | Evidence status |
+| --- | --- | --- | --- |
+| Periodic idle cleanup | `IdleService` job → `onIdleMaintenance` | Reuse unchanged | Verified on `main` |
+| Expired pending/trashed purge | `deleteOrExtendExpiredItems` deletes (≤1 week) or extends (>1 week) | Unchanged for those states | Verified (pinned) + tests |
+| Published item with `DATE_EXPIRES` | Would be **deleted**, not trashed — no state filter | Must branch: temporary → trash, never straight to delete | Verified selection; branch unbuilt |
+| Setting expiry on publish | `computeDateExpires` forces null when unpending | Provider-side derivation for temporary flag + bounded duration | Verified blocker; fix unbuilt |
+| Scan/rescan stability | Non-prefixed filename ⇒ expiry cleared | Temporary state must survive scan (flag, not filename) | Verified risk; fix unbuilt |
+| Trash transition | Rename to `.trashed-<epoch>-`, 30-day expiry | Reuse for expired temporary items | Verified mechanism; reuse untested |
+| Long-offline safeguard | >1 week expired ⇒ extend 7 days | Decide semantics for temporary items (extend, trash with grace, or both) | Existing behaviour verified; policy open |
+
+Open validation questions, and what would answer each:
+
+1. **Identification:** can maintenance select *only* intended temporary items (flag + owner + state), never a stray published row with `DATE_EXPIRES`? — Code inspection of the new selection + unit test with decoy rows.
+2. **Move/edit by another app:** does expiry follow the row (`_ID`) after rename/move, and does rescan preserve it? — Device test with a gallery move + `runIdleMaintenance`.
+3. **Atomicity:** if rename fails after the row update (or the process dies between), does the next pass reconcile row vs file without data loss or double-trash? — Fault-injection unit test; the extension path's ordering is the precedent to study.
+4. **Storage unavailable:** unmounted volume, full storage during conversion/rename — item must stay temporary and retry, never vanish. — Device test with volume unmount.
+5. **Safeguard semantics:** a temporary item expiring while the device is off for a month hits the >1-week extension branch — is extending a *published* item's filename/expiry acceptable, or must it go to trash with grace instead? — Design decision + test; current code would rename it, which must not happen silently.
+6. **Concurrency:** user converts/deletes, or a delete request lands, while maintenance processes the same row. — Transaction/locking inspection + concurrent-update test; `runWithTransaction` covers the query loop, but the per-item `delete()` call re-enters the provider.
+
+Until these are answered with code and tests, the lifecycle is **promising but unproven**; nothing in this repository should be read as claiming it already works.
 
 ## Implications for the proposal
 
-1. The capture/preview side needs only small, well-localized changes: mode-aware `ImageExporter` publish, one preview chip action, one settings read.
-2. The substantive change is in MediaProvider: allowing `DATE_EXPIRES` on a published, temporary-flagged item and transitioning expired temporary items to trash in idle maintenance.
-3. No new service or scheduler is needed; expiry state persists in the provider database across reboot.
-4. Exact current-`main`/`android-latest-release` state of the shelf/actions/notification files must be re-verified before any patch; several files above were verified at pinned commits only.
+1. The capture/preview side needs small, well-localized changes: mode-aware `ImageExporter` publish, one preview chip action, one settings read — plus a Settings surface for the default mode.
+2. The substantive, unproven change is in MediaProvider: a new published-temporary state (`computeDateExpires`/`computeValuesFromData` must preserve it), and a new maintenance branch (expired temporary → trash) that must run *instead of* today's delete-or-extend handling for those rows.
+3. No new service or scheduler is needed *if* that branch validates; expiry state would persist in the provider database across reboot.
+4. Exact current-`main`/`android-latest-release` state of the shelf/actions/notification and MediaProvider files must be re-verified before any patch; several files above were verified at pinned commits only.
