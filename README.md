@@ -15,6 +15,16 @@ Add two storage modes. **Permanent** is exactly today's behavior. **Temporary** 
 
 Full design: [proposals/temporary-screenshot-storage.md](proposals/temporary-screenshot-storage.md)
 
+## Conceptual mockups
+
+Conceptual designs only — this feature does not exist in Android today.
+
+<p>
+  <img src="assets/mockups/01-capture-preview.png" alt="Conceptual mockup: screenshot preview with Temporary, Keep, Share, and Edit actions" width="240">
+  <img src="assets/mockups/02-settings.png" alt="Conceptual mockup: Screenshots settings with permanent and temporary modes" width="240">
+  <img src="assets/mockups/03-temporary-collection.png" alt="Conceptual mockup: Temporary screenshots collection with expiry labels" width="240">
+</p>
+
 ## Is this a new idea?
 
 No, and this proposal does not claim it is. Third-party apps already implement timed screenshot deletion — for example [Mark – Auto Screenshot Deleter](https://play.google.com/store/apps/details?id=com.markOne.ss_app), Pinshot, and Shots — and Samsung and Xiaomi ship "delete after sharing" options. Desktop systems solve the same problem differently, with clipboard-only capture. What does not exist is **native platform support**: every third-party implementation needs overlay, storage, notification, or battery-exemption permissions, depends on staying alive in the background, and breaks under aggressive OEM background killing. Only the platform can do this reliably, without extra permissions, and with correct behavior across reboot, users, and gallery apps. The comparison is documented in [research/existing-implementations.md](research/existing-implementations.md).
