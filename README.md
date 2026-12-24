@@ -11,7 +11,7 @@ Most screenshots are not keepsakes. OTP and verification screens, payment confir
 
 ## The proposal in one paragraph
 
-Add two storage modes. **Permanent** is exactly today's behavior, and stays the default. **Temporary** saves the screenshot to a dedicated `Pictures/Temporary Screenshots` collection with an expiration time (1 hour, 24 hours, 7 days, or 30 days); when it expires, the platform moves it to trash automatically, from where the existing trash purge eventually deletes it. The user picks a default mode in Settings, and can override it for a single screenshot with one extra tap on the existing screenshot preview. A temporary screenshot can be converted to permanent at any time before it expires. The design deliberately reuses machinery Android already has — MediaStore's `DATE_EXPIRES`, `IS_TRASHED`, and MediaProvider idle maintenance — instead of inventing a parallel storage system.
+Add two storage modes. **Permanent** is exactly today's behavior, and stays the default. **Temporary** saves the screenshot to a dedicated `Pictures/Temporary Screenshots` collection with an expiration time (1 hour, 24 hours, 7 days, or 30 days); when it expires, the platform moves it to trash automatically, from where the existing trash purge eventually deletes it. The user picks a default mode in Settings, and can override it for a single screenshot with one extra tap on the existing screenshot preview. A temporary screenshot can be converted to permanent at any time before it expires. The design aims to reuse machinery Android already has — MediaStore's `DATE_EXPIRES`, `IS_TRASHED`, and MediaProvider idle maintenance — instead of inventing a parallel storage system, but that lifecycle is **promising, not proven**: today's maintenance deletes or extends expired pending/trashed items, so published temporary items need a new provider state and transition that do not exist yet. Temporary also does not guarantee disappearance everywhere: the dedicated folder makes backup exclusion possible, not guaranteed, and copies already synced to cloud services survive local expiry.
 
 Full design: [proposals/temporary-screenshot-storage.md](proposals/temporary-screenshot-storage.md)
 
@@ -40,12 +40,12 @@ Verified against AOSP source and official documentation in December 2026; detail
 
 ## Technical feasibility
 
-Feasible with changes concentrated in two existing components, no new service:
+Feasible in principle across SystemUI, MediaProvider, and Settings (gallery support optional), with no new service — subject to validating the new MediaProvider expiration lifecycle, which is the main unproven piece:
 
 | Component | Change |
 | --- | --- |
 | SystemUI (`frameworks/base/packages/SystemUI`) | Preview action to choose/override mode; pass mode + duration to `ImageExporter`; read the default-mode setting |
-| MediaProvider (`packages/providers/MediaProvider`) | Allow `DATE_EXPIRES` on a published item flagged temporary; idle maintenance moves expired temporary items to trash |
+| MediaProvider (`packages/providers/MediaProvider`) | New published-temporary state preserved across publish/rescan; new idle-maintenance branch moves expired temporary items to trash instead of today's delete-or-extend handling — **not yet validated** |
 | Settings app / SettingsProvider | Default mode + duration setting (per user) |
 | Gallery apps (optional) | Show expiry using the already-public `DATE_EXPIRES` column |
 
@@ -64,7 +64,7 @@ The main open design questions — whether the temporary flag needs a new column
 2. ✅ This RFC
 3. ✅ Published publicly under the author's GitHub account
 4. ✅ Feature request filed in the Google Issue Tracker (Framework component 192705) after a logged-in duplicate search (open and closed) found no equivalent request — the closest hit, issue 339818330, covered only delete-after-sharing and is closed as obsolete. Filed as [issue 600392166](https://issuetracker.google.com/issues/600392166), status New at filing; the form offered no feature-request type, so the metadata type shows Bug while the title states it is a feature request. Filed is not accepted, reviewed, or endorsed.
-5. ⏳ Prototype only if there is maintainer interest, or as a standalone proof of concept in a fork
+5. ⏳ Validate the MediaProvider expiration lifecycle (published-temporary → trash transition, failure cases, tests) before any prototype; prototype only if there is maintainer interest, or as a standalone proof of concept in a fork
 
 ## License
 
