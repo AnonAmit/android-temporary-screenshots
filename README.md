@@ -62,7 +62,7 @@ The main open design questions — whether the temporary flag needs a new column
 
 1. ✅ Research: AOSP code, MediaStore machinery, existing implementations, duplicate check
 2. ✅ This RFC and supporting documents
-3. ⏳ Publish this repository publicly under the author's GitHub account
+3. ✅ Publish this repository publicly under the author's GitHub account
 4. ⏳ File a feature request in the Google Issue Tracker (Framework component), linking this RFC, after a final logged-in duplicate search
 5. ⏳ Prototype only if there is maintainer interest, or as a standalone proof of concept in a fork
 
